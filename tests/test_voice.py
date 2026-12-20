@@ -135,6 +135,8 @@ def test_star_switches_to_english(monkeypatch, tmp_path):
 def test_reservations_page_uses_login_box_not_url(monkeypatch, tmp_path):
     app, c = _client(monkeypatch, tmp_path)
     monkeypatch.setattr(app, "PAGE_PASSWORD", "secret-pw")
+    import catalog
+    monkeypatch.setattr(catalog, "RESERVATIONS_DB", tmp_path / "r.db")  # don't touch data/
     assert c.get("/reservations").status_code == 401
     assert c.get("/reservations?key=secret-pw").status_code == 401  # old URL style no longer works
     assert c.get("/reservations", auth=("shop", "wrong")).status_code == 401
