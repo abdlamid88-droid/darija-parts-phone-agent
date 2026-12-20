@@ -1,0 +1,26 @@
+# systemd *user* service for the phone agent.
+# Install (on the server, once):
+#   mkdir -p ~/.config/systemd/user
+#   cp ~/parts_voice_agent/deploy/parts-voice-agent.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now parts-voice-agent
+#   sudo loginctl enable-linger "$USER"     # start at boot, even with nobody logged in
+# Logs:  journalctl --user -u parts-voice-agent -f
+
+[Unit]
+Description=Auto-parts phone agent (Twilio ConversationRelay + Gemini)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/parts_voice_agent
+ExecStart=%h/parts_voice_agent/.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8765 --no-access-log
+Restart=always
+RestartSec=3
+# Python output straight to the journal (no buffering)
+Environment=PYTHONUNBUFFERED=1
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

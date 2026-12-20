@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>اختبار المكالمة من المتصفح</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 520px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  select, input { width: 100%; padding: .5rem; font-size: 1rem; box-sizing: border-box; }
+  .row { display: flex; gap: .5rem; margin-top: 1.5rem; }
+  button { flex: 1; padding: .8rem; font-size: 1.1rem; border: 0; border-radius: 8px; cursor: pointer; }
+  #call { background: #1a7f37; color: #fff; }
+  #hangup { background: #cf222e; color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  #status { margin-top: 1rem; padding: .6rem; background: #f3f4f6; border-radius: 6px; }
+  #keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; margin-top: 1rem; direction: ltr; }
+  #keys button { background: #e5e7eb; padding: .5rem; font-size: 1rem; }
+</style>
+</head>
+<body>
+<h1>اختبار المكالمة من المتصفح</h1>
+
+<label for="password">كلمة مرور الصفحة</label>
+<input id="password" type="password" autocomplete="current-password">
+
+<label for="mode">الوضع</label>
+<select id="mode"></select>
+
+<label for="profile">التعرف على الكلام (STT)</label>
+<select id="profile"></select>
+
+<label for="tts">الصوت (TTS)</label>
+<select id="tts"></select>
+
+<label for="turn">انتظار نهاية الكلام</label>
+<select id="turn"></select>
+
+<div class="row">
+  <button id="call">اتصال</button>
+  <button id="hangup" disabled>إنهاء</button>
+</div>
+
+<div id="status">جاهز.</div>
+
+<div id="keys"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.19.1/dist/twilio.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const status = (t) => { $("status").textContent = t; };
+let device = null, call = null;
+
+fetch("/options").then(r => r.json()).then(o => {
+  for (const [k, v] of Object.entries(o.profiles)) $("profile").add(new Option(v, k));
+  for (const [k, v] of Object.entries(o.tts)) $("tts").add(new Option(v, k));
+  for (const [k, v] of Object.entries(o.turn)) $("turn").add(new Option(v, k));
+  for (const [k, v] of Object.entries(o.modes)) $("mode").add(new Option(v, k));
+  for (const k of ["mode", "profile", "tts", "turn"]) $(k).value = o.defaults[k];
+});
+
+for (const k of ["1","2","3","4","5","6","7","8","9","*","0","#"]) {
+  const b = document.createElement("button");
+  b.textContent = k;
+  b.onclick = () => call && call.sendDigits(k);
+  $("keys").appendChild(b);
+}
+
+$("call").onclick = async () => {
+  try {
+    status("جلب رمز الدخول...");
+    const r = await fetch("/token", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({password: $("password").value}),
+    });
+    if (!r.ok) { status(r.status === 403 ? "كلمة المرور خاطئة." : "خطأ في الخادم: " + r.status); return; }
+    const {token} = await r.json();
+    device = new Twilio.Device(token, {logLevel: 1, codecPreferences: ["opus", "pcmu"]});
+    device.on("error", (e) => status("خطأ: " + e.message));
+    status("الاتصال...");
+    call = await device.connect({params: {mode: $("mode").value, profile: $("profile").value, tts: $("tts").value, turn: $("turn").value}});
+    call.on("accept", () => { status("المكالمة جارية. تكلّم الآن."); $("call").disabled = true; $("hangup").disabled = false; });
+    call.on("disconnect", () => { status("انتهت المكالمة."); $("call").disabled = false; $("hangup").disabled = true; call = null; });
+    call.on("error", (e) => status("خطأ في المكالمة: " + e.message));
+  } catch (e) {
+    status("خطأ: " + e.message);
+  }
+};
+
+$("hangup").onclick = () => { if (call) call.disconnect(); };
+</script>
+</body>
+</html>

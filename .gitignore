@@ -1,0 +1,7 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+transcripts.jsonl
+data/reservations.db
+.deploy_target
