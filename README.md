@@ -28,7 +28,7 @@ none of this. A shop answering every call by hand loses sales when it is busy.
 
 ```
 Caller: نحوس على amortisseur arrière تاع Chevrolet Aveo
-Agent:  كاين amortisseur arrière pour Chevrolet Aveo: origine بـ سبعمية وربعين ألف، ولا chinois بـ ربعمية وعشرة ألف. واش من واحد تحب؟
+Agent:  كاين amortisseur arrière pour Chevrolet Aveo: origine بـ سبعمية وربعين ألف، ولا chinois بـ ربعمية وعشرة آلاف. واش من واحد تحب؟
 Caller: chinois، شدها لي
 Agent:  مليح، حجزتلك ... رقم الحجز 8 8 9 9، نخليوهالك 24 ساعة في المحل.
 ```

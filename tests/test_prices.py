@@ -20,3 +20,10 @@ def test_sentence_and_stream_guard():
     s = speak_prices("origine بـ 7400 دينار، ولا chinois بـ 4100 دينار.", "centimes")
     assert "7400" not in s and "سبعمية وربعين ألف" in s
     assert unfinished_number("بـ 24") and not unfinished_number("بـ 24900 دينار.")
+
+
+def test_compound_ending_in_3_to_10_takes_plural():
+    assert say_price(4100, "centimes") == "ربعمية وعشرة آلاف"      # 410 thousand
+    assert say_price(4050, "centimes") == "ربعمية وخمسة آلاف"      # 405 thousand
+    assert say_price(4200, "centimes") == "ربعمية وعشرين ألف"      # 420 thousand
+    assert say_price(4110, "centimes") == "ربعمية وحداش ألف"       # 411 thousand

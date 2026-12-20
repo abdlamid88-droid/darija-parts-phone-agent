@@ -41,7 +41,8 @@ def _count(n: int, one: str, two: str, few: str, many: str) -> str:
         return two
     if 3 <= n <= 10:
         return f"{SHORT[n]} {few}"
-    return f"{_below_1000(n)} {many}"
+    # Compound numbers ending in 3..10 take the plural too: "ربعمية وعشرة آلاف"
+    return f"{_below_1000(n)} {few if 3 <= n % 100 <= 10 else many}"
 
 
 def _thousands(n: int) -> str:  # n in 1..999
