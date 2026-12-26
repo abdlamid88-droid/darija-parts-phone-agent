@@ -36,7 +36,9 @@ PAGE_PASSWORD = os.environ.get("TEST_PAGE_PASSWORD", "")
 PHONE_MODE = os.environ.get("PHONE_MODE", "agent")          # agent | probe
 AGENT_TURN = os.environ.get("AGENT_TURN", "timeout_1200")  # see TURN_PRESETS
 STAFF_NUMBER = os.environ.get("STAFF_NUMBER", "")          # E.164; empty = no real transfer
-FILLER_AFTER_S = float(os.environ.get("FILLER_AFTER_S", "0.8"))
+FILLER_AFTER_S = float(os.environ.get("FILLER_AFTER_S", "2.0"))
+TURN_TIMEOUT_S = float(os.environ.get("TURN_TIMEOUT_S", "9"))  # give up on a stuck Gemini call
+INTERRUPT_SENSITIVITY = os.environ.get("INTERRUPT_SENSITIVITY", "low")  # low | medium | high
 HERE = Path(__file__).parent
 
 # Domain words help Deepgram nova-3 ("keyterms").
@@ -46,7 +48,7 @@ HINTS = os.environ.get(
     "radiateur,alternateur,démarreur,triangle,rotule,roulement,bobine,thermostat,"
     "Rio,Cerato,Sportage,Picanto,Atos,i10,i20,Accent,Elantra,Aveo,Spark,Sail,Optra,Swift,Alto,"
     "Kia,Hyundai,Chevrolet,Suzuki,avant,arrière,"
-    "أفيو,ريو,سيراتو,سبورتاج,بيكانتو,أتوس,أكسنت,إلانترا,سبارك,سايل,أوبترا,سويفت,ألتو,"
+    "أفيو,ريو,سبورتاج,بيكانتو,أتوس,أكسنت,إلانترا,سبارك,سايل,أوبترا,سويفت,ألتو,"
     "امورتيسور,بلاكيت,امبرياج,فيلتر,بوجي,ديسك",
 )
 
@@ -155,6 +157,9 @@ async def twiml(request: Request) -> Response:
         "welcomeGreeting": greeting,
         "hints": HINTS,
         "dtmfDetection": "true",
+        # Echo of the agent's own voice must not cut the greeting; the keypad (star) still can.
+        "welcomeGreetingInterruptible": "dtmf",
+        "interruptSensitivity": INTERRUPT_SENSITIVITY,
         **PROFILES[name][1],
         **TTS_PRESETS[tts][1],
         **TURN_PRESETS[turn][1],
@@ -215,15 +220,25 @@ async def _agent_turn(websocket: WebSocket, agent, text: str, log: dict) -> bool
     filler_ms = first_ms = None
     pieces: list[str] = []
     error = None
+    abandoned = False
     while True:
+        if first_ms is None and filler_ms is None:
+            wait = FILLER_AFTER_S
+        elif first_ms is None:
+            wait = max(0.1, TURN_TIMEOUT_S - (time.perf_counter() - t0))
+        else:
+            wait = TURN_TIMEOUT_S  # gap between pieces of an answer already started
         try:
-            item = await asyncio.wait_for(queue.get(), timeout=FILLER_AFTER_S) if (
-                first_ms is None and filler_ms is None) else await queue.get()
+            item = await asyncio.wait_for(queue.get(), timeout=wait)
         except asyncio.TimeoutError:
-            fillers = LANGS[getattr(agent, "lang", DEFAULT_LANG)]["fillers"]
-            await _send_text(websocket, fillers[log["turn"] % len(fillers)])
-            filler_ms = round((time.perf_counter() - t0) * 1000)
-            continue
+            if first_ms is None and filler_ms is None:
+                fillers = LANGS[getattr(agent, "lang", DEFAULT_LANG)]["fillers"]
+                await _send_text(websocket, fillers[log["turn"] % len(fillers)])
+                filler_ms = round((time.perf_counter() - t0) * 1000)
+                continue
+            # Gemini is stuck: apologise instead of leaving the caller in silence.
+            error, abandoned = f"timeout after {TURN_TIMEOUT_S}s", True
+            break
         if item is _DONE:
             break
         if isinstance(item, Exception):
@@ -233,7 +248,8 @@ async def _agent_turn(websocket: WebSocket, agent, text: str, log: dict) -> bool
             first_ms = round((time.perf_counter() - t0) * 1000)
         pieces.append(item)
         await _send_text(websocket, item, last=False)
-    await worker
+    if not abandoned:
+        await worker
     reply = "".join(pieces).strip()
     if not reply:
         reply = LANGS[getattr(agent, "lang", DEFAULT_LANG)]["not_understood"]

@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 ![Twilio ConversationRelay](https://img.shields.io/badge/Twilio-ConversationRelay-F22F46)
-![Gemini](https://img.shields.io/badge/LLM-Gemini%203.1%20Flash--Lite-4285F4)
+![Gemini](https://img.shields.io/badge/LLM-Gemini%20Flash--Lite-4285F4)
 
 Call a phone number, ask for a car part the way people really talk in Algeria (Darija mixed with
 French part names), and the agent searches the shop's stock, quotes the price, offers an
@@ -71,7 +71,7 @@ flowchart LR
         App --> Agent --> Tools --> DB
         Tools --> Replies --> App
     end
-    Agent <-- "1 request per turn" --> Gemini[Gemini 3.1<br/>Flash-Lite]
+    Agent <-- "1 request per turn,<br/>hedged" --> Gemini[Gemini 3.5 Flash-Lite<br/>+ 3.1 Flash-Lite backup]
     Shop[Shop screen<br/>/reservations] --> DB
 ```
 
@@ -95,7 +95,7 @@ If nothing is ready after 2 s, the agent says *"دقيقة نشوفلك..."* ("o
 | Which STT understands Darija? | Deepgram nova-3 `ar-DZ`, `fr-FR`, `multi`; Google `ar-DZ`, `fr-FR` | Deepgram `ar-DZ` wins: Darija well understood, French words kept (in Arabic letters). `multi` drifts to Portuguese/Spanish; `fr-FR` ignores Darija |
 | Which voice? | Google Chirp3-HD Charon / Aoede, Amazon Polly Zayd / Hala, Google Wavenet | Chirp3-HD Charon sounds the most natural to Algerian ears and pronounces French part names acceptably |
 | Spoken reference numbers? | 0 of 2 read correctly in any STT profile | References are typed on the keypad instead |
-| Which LLM? | Gemini 3.5 Flash, 3.5 Flash-Lite, 3.1 Flash-Lite × thinking levels | 3.1 Flash-Lite, thinking `minimal`: 0.6 to 1.3 s per request (3.5 Flash: 21 to 85 s on the free tier) |
+| Which LLM? | Gemini 3.5 Flash, 3.5 Flash-Lite, 3.1 Flash-Lite × thinking levels | Flash-Lite models, thinking `minimal`: 0.5 to 1.5 s per request on a good day (3.5 Flash: 21 to 85 s on the free tier). The same model can swing to 9+ s within a day, so every request is **hedged**: if 3.5 Flash-Lite has not answered after 2.5 s, the request also goes to 3.1 Flash-Lite and the first answer wins |
 
 ### Latency
 
@@ -111,7 +111,7 @@ cd darija-parts-phone-agent
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # fill in keys
-python -m pytest -q tests       # 32 tests, no network needed
+python -m pytest -q tests       # 39 tests, no network needed
 python chat.py                  # talk to the agent in the terminal (type * for English, #724255 for a reference)
 python -m uvicorn app:app --port 8765
 ```
@@ -132,13 +132,13 @@ For the browser page, create a TwiML App with the same Voice URL and an API key 
 
 ```
 app.py          call loop: ConversationRelay WebSocket, fillers, DTMF, language switch, handoff
-agent.py        Gemini tool loop, streaming, retries on 503, system prompt
+agent.py        Gemini tool loop, hedged requests across two models, system prompt
 catalog.py      search (fuzzy, Darija/French/English names), lookup, alternatives, reservations
 replies.py      catalog results -> Darija/English sentences
 prices.py       prices in Darija words (centimes or dinars)
 languages.py    language packs (STT, TTS, greeting, fillers); add a pack for a new dialect
 data/           build_catalog.py -> catalog.db (synthetic demo data)
-tests/          32 tests (catalog, replies, prices, agent loop, voice flow with fakes)
+tests/          39 tests (catalog, replies, prices, agent loop, voice flow with fakes)
 chat.py, bench_*.py   text-mode agent and latency benchmarks
 ```
 

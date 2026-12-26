@@ -67,3 +67,11 @@ def test_reservation_sentence(tmp_path, monkeypatch):
     assert s.startswith("مليح، حجزتلك amortisseur arrière pour Chevrolet Aveo، origine بـ 7400 دينار")
     assert " ".join(res["code"]) in s and "24 ساعة" in s
     assert "reservation number" in replies.build("reserve_part", {}, res, "en")
+
+
+def test_position_said_inside_part_name_is_used():
+    # Seen in a live call: Gemini sent part="amortisseur arrière" with no position field.
+    s = _say("amortisseur arrière", "Chevrolet Aveo")
+    assert s.startswith("كاين amortisseur arrière pour Chevrolet Aveo") and "واش تحب؟" not in s.split(".")[0]
+    s = _say("امورتيسور لور", "aveo")
+    assert "arrière" in s and "avant و arrière" not in s

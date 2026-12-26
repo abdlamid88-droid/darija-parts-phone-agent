@@ -118,7 +118,11 @@ def search_reply(args: dict, result: dict, lang: str = "dz") -> str | None:
     top = [r for r in rows if r["designation"] == rows[0]["designation"]]
     positions = {r["position_code"] for r in rows if r["category"] == rows[0]["category"]
                  and r["cars_fr"] == rows[0]["cars_fr"]} - {""}
-    if not args.get("position") and len(positions) > 1:
+    asked_position = args.get("position") or result.get("position_used") or ""
+    if asked_position:
+        rows = [r for r in rows if r["position_code"] in ("", asked_position.upper())] or rows
+        top = [r for r in rows if r["designation"] == rows[0]["designation"]]
+    elif len(positions) > 1:
         part = PART[_words(lang)].get(rows[0]["category"], rows[0]["designation"].lower())
         return SAY[lang]["which_pos"].format(part=part)
     return _about_one_line(top, lang)

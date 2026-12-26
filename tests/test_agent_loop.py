@@ -8,22 +8,22 @@ import agent  # noqa: E402
 from google.genai import types  # noqa: E402
 
 
-def _chunk(*parts):
+def _response(*parts):
     return NS(candidates=[NS(content=types.Content(role="model", parts=list(parts)))])
 
 
 class FakeModels:
-    """First request: model asks for search_parts. Second: it answers in two streamed chunks."""
+    """First request: model asks for search_parts. Second: it answers in two text parts."""
     def __init__(self):
         self.requests = []
 
-    def generate_content_stream(self, model, contents, config):
+    def generate_content(self, model, contents, config):
         self.requests.append(list(contents))
         if len(self.requests) == 1:
             fc = types.Part.from_function_call(name="search_parts",
                                                args={"part": "plaquettes", "car": "rio", "position": "AV"})
-            return iter([_chunk(fc)])
-        return iter([_chunk(types.Part.from_text(text="كاين، ")), _chunk(types.Part.from_text(text="بـ 2600 دينار."))])
+            return _response(fc)
+        return _response(types.Part.from_text(text="كاين، "), types.Part.from_text(text="بـ 2600 دينار."))
 
 
 def test_template_reply_skips_second_request(monkeypatch):
@@ -43,20 +43,40 @@ class BusyThenOk(FakeModels):
         super().__init__()
         self.failed = False
 
-    def generate_content_stream(self, model, contents, config):
-        if not self.failed:
-            self.failed = True
+    def generate_content(self, model, contents, config):
+        if model == agent.MODEL:
             raise RuntimeError("503 UNAVAILABLE high demand")
-        return iter([_chunk(types.Part.from_text(text="واش من طوموبيل عندك؟"))])
+        return _response(types.Part.from_text(text="واش من طوموبيل عندك؟"))
 
 
-def test_busy_503_is_retried(monkeypatch):
+def test_main_model_error_goes_to_backup(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "x")
-    monkeypatch.setattr(agent.time, "sleep", lambda s: None)
     a = agent.PartsAgent()
     a.client = NS(models=BusyThenOk())
     assert a.reply("عندكم بلاكيت؟") == "واش من طوموبيل عندك؟"
-    assert ("busy_retry", 0) in a.timings
+    assert ("backup", 0) in a.timings
+
+
+class SlowMain:
+    """Main model hangs; backup answers fast: the caller gets the backup's answer."""
+    def generate_content(self, model, contents, config):
+        if model == agent.MODEL:
+            import time as _t
+            _t.sleep(1.5)
+            return _response(types.Part.from_text(text="slow main"))
+        return _response(types.Part.from_text(text="fast backup"))
+
+
+def test_slow_main_model_is_hedged(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setattr(agent, "HEDGE_AFTER_S", 0.2)
+    a = agent.PartsAgent()
+    a.client = NS(models=SlowMain())
+    import time as _t
+    t0 = _t.perf_counter()
+    assert a.reply("سلام") == "fast backup"
+    assert _t.perf_counter() - t0 < 1.0
+    assert ("backup", 0) in a.timings
 
 
 def test_tool_round_trip_and_streaming(monkeypatch):
@@ -83,3 +103,10 @@ def test_set_language_english_uses_english_templates(monkeypatch):
     assert welcome.startswith("Hi!") and a.history[-2].parts[0].text.startswith("[The caller pressed star")
     text = "".join(a.reply_stream("brake pads for kia rio"))
     assert text.startswith("We have the front brake pads for Kia Rio")
+
+
+def test_gemini_deadline_never_below_google_minimum(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("GEMINI_TIMEOUT_S", "8")
+    a = agent.PartsAgent()
+    assert a.client._api_client._http_options.timeout >= 10_000

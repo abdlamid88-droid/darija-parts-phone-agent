@@ -7,6 +7,7 @@ time every Gemini request and stream the final answer to the caller as it is wri
 import os
 import time
 from collections.abc import Iterator
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from dotenv import load_dotenv
 from google import genai
@@ -22,10 +23,16 @@ load_dotenv()
 # Speak tool results with server-built Darija sentences (one Gemini request per turn
 # instead of two). Set TEMPLATE_REPLIES=0 to let Gemini phrase every answer.
 TEMPLATE_REPLIES = os.environ.get("TEMPLATE_REPLIES", "1") == "1"
-RETRIES_ON_BUSY = 2
+RETRIES_ON_BUSY = 2  # kept for compatibility; failures now go to the backup model
 
 # Chosen from bench_llm.py: ~0.6-1.3 s per call vs 20-85 s for gemini-3.5-flash on the free tier.
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
+# Free-tier latency of one model swings from 0.5 s to 9+ s within a day, so every request is
+# "hedged": if the main model has not answered after HEDGE_AFTER_S, the same request goes to the
+# backup model and the first answer wins.
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+BACKUP_MODEL = os.environ.get("GEMINI_BACKUP_MODEL", "gemini-3.1-flash-lite")
+HEDGE_AFTER_S = float(os.environ.get("HEDGE_AFTER_S", "2.5"))
+_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="gemini")
 THINKING = os.environ.get("GEMINI_THINKING", "minimal")  # "" to let the model decide
 MAX_TOOL_ROUNDS = 3
 
@@ -42,6 +49,8 @@ Speech-to-text often mangles car names ("اظيو" / "avie" = Aveo, "ريوو" =
 Always map what you hear to the closest car in this list. Never search for a car outside it
 (no Renault, Peugeot, Clio...): if the name is unclear, ask "تقصد Chevrolet Aveo؟".
 Words like "arrière" / "avant" / "لور" / "قدام" are positions, not cars.
+"امورتي سير" / "امورتي سيراتو" / "امرتي share" are broken spellings of "amortisseur", not Kia Cerato:
+when a known brand or model is also said ("شوفرولي", "avieo"), that is the car.
 
 How to answer:
 - Mix languages the way Algerian parts sellers do:
@@ -122,7 +131,11 @@ class PartsAgent:
 
     def __init__(self, caller: str = "") -> None:
         self.caller = caller  # caller's phone number from Twilio, stored with reservations
-        self.client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        self.client = genai.Client(
+            api_key=os.environ["GEMINI_API_KEY"],
+            # Google refuses request deadlines under 10 s; the call itself gives up sooner (TURN_TIMEOUT_S).
+            http_options=types.HttpOptions(
+                timeout=int(max(10.0, float(os.environ.get("GEMINI_TIMEOUT_S", "15"))) * 1000)))
         self.config = _config()
         self.history: list[types.Content] = []
         self.calls: list[str] = []          # tool calls so far, e.g. "search_parts({...})"
@@ -138,24 +151,36 @@ class PartsAgent:
         self.history.append(types.Content(role="model", parts=[types.Part.from_text(text=welcome)]))
         return welcome
 
+    def _generate(self, model: str, contents: list) -> tuple[str, list[types.Part]]:
+        response = self.client.models.generate_content(model=model, contents=contents, config=self.config)
+        content = response.candidates[0].content if response.candidates else None
+        return model, list((content.parts or []) if content else [])
+
     def _stream_once(self) -> Iterator[types.Part]:
-        """One Gemini request, streamed. Retries when Google answers 503/overloaded."""
-        for attempt in range(RETRIES_ON_BUSY + 1):
-            started = False
-            try:
-                for chunk in self.client.models.generate_content_stream(
-                        model=MODEL, contents=self.history, config=self.config):
-                    content = chunk.candidates[0].content if chunk.candidates else None
-                    for p in (content.parts or []) if content else []:
-                        started = True
-                        yield p
+        """One answer from Gemini, hedged across two models (first good answer wins)."""
+        contents = list(self.history)  # snapshot: a late answer must not see later turns
+        pending = {_POOL.submit(self._generate, MODEL, contents)}
+        backup_started = not BACKUP_MODEL or BACKUP_MODEL == MODEL
+        deadline = HEDGE_AFTER_S
+        errors = []
+        while pending:
+            done, pending = wait(pending, timeout=None if backup_started else deadline,
+                                 return_when=FIRST_COMPLETED)
+            for fut in done:
+                try:
+                    model, parts = fut.result()
+                except Exception as e:  # noqa: BLE001 - 503, quota, timeout: try the other model
+                    errors.append(e)
+                    continue
+                if model != MODEL:
+                    self.timings.append(("backup", 0))
+                yield from parts
                 return
-            except Exception as e:  # noqa: BLE001
-                busy = any(s in str(e) for s in ("503", "UNAVAILABLE", "overloaded", "high demand"))
-                if started or not busy or attempt == RETRIES_ON_BUSY:
-                    raise
-                self.timings.append(("busy_retry", 0))
-                time.sleep(0.4 * (attempt + 1))
+            if not backup_started:  # main model slow or failed: ask the backup too
+                backup_started = True
+                self.timings.append(("hedge", round(deadline * 1000) if not done else 0))
+                pending.add(_POOL.submit(self._generate, BACKUP_MODEL, contents))
+        raise errors[-1] if errors else RuntimeError("no answer from Gemini")
 
     def reply_stream(self, caller_text: str) -> Iterator[str]:
         """Yield the answer in speakable pieces. In Darija mode prices become words

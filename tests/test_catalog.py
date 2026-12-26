@@ -59,3 +59,9 @@ def test_reservation_in_stock_and_refused_when_out(tmp_path, monkeypatch):
     assert rows[0]["code"] == ok["code"] and rows[0]["caller"] == "+213555123456"
     out = catalog.make_reservation(catalog.lookup_reference("724255")["part"]["product_id"])
     assert out["reserved"] is False and out["reason"] == "not enough stock"
+
+
+def test_infer_position():
+    assert catalog.infer_position("amortisseur arrière") == "AR"
+    assert catalog.infer_position("بلاكيت قدام") == "AV"
+    assert catalog.infer_position("filtre à huile") == ""

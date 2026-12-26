@@ -23,6 +23,8 @@ class FakeAgent:
         self.inputs.append(text)
         if "slow" in text:
             time.sleep(1.2)
+        if "stuck" in text:
+            time.sleep(3)
         if "موظف" in text:
             self.calls.append("transfer_to_staff({'reason': 'asked'})")
             return "مليح، راني نحوّلك لواحد من الخدامين."
@@ -141,3 +143,20 @@ def test_reservations_page_uses_login_box_not_url(monkeypatch, tmp_path):
     assert c.get("/reservations?key=secret-pw").status_code == 401  # old URL style no longer works
     assert c.get("/reservations", auth=("shop", "wrong")).status_code == 401
     assert c.get("/reservations", auth=("shop", "secret-pw")).status_code == 200
+
+
+def test_stuck_gemini_gets_an_apology_not_silence(monkeypatch, tmp_path):
+    app, c = _client(monkeypatch, tmp_path)
+    monkeypatch.setattr(app, "TURN_TIMEOUT_S", 1.0)
+    ws = _start(c, "CA9")
+    ws.send_text(json.dumps({"type": "prompt", "voicePrompt": "stuck question"}))
+    filler = json.loads(ws.receive_text())
+    assert filler["token"] in app.LANGS["dz"]["fillers"]
+    assert _read_reply(ws)[1] == app.LANGS["dz"]["not_understood"]
+
+
+def test_twiml_protects_greeting_from_echo(monkeypatch, tmp_path):
+    app, c = _client(monkeypatch, tmp_path)
+    r = c.post("/twiml", data={"CallSid": "CA10"})
+    assert 'welcomeGreetingInterruptible="dtmf"' in r.text and 'interruptSensitivity="low"' in r.text
+    assert "سيراتو" not in r.text

@@ -83,6 +83,23 @@ def known_cars() -> list[str]:
     return sorted(names)
 
 
+# Position words the caller may say inside the part name ("amortisseur arrière", "بلاكيت قدام")
+_POSITION_WORDS = {
+    "AR": ("arriere", "arrier", "arière", "rear", "back", "لور", "اللور", "لورانيين", "تالي", "خلفي", "الخلفي",
+           "اريير", "ارير", "اريال"),
+    "AV": ("avant", "front", "قدام", "القدام", "قدامي", "القدامي", "قداميين", "امامي", "الامامي", "افون"),
+}
+
+
+def infer_position(text: str) -> str:
+    """'amortisseur arrière' -> 'AR'; '' when no position word is present."""
+    words = set(_norm(text).split())
+    for code, names in _POSITION_WORDS.items():
+        if words & {_norm(n) for n in names}:
+            return code
+    return ""
+
+
 def search_parts(part: str, car: str = "", position: str = "") -> dict:
     """Search the shop catalog for a car part.
 
@@ -96,7 +113,10 @@ def search_parts(part: str, car: str = "", position: str = "") -> dict:
         {"results": [...]} best matches first (max 5). Each result has shop_ref,
         designation, price_dzd, in_stock, stock_qty and in_stock_alternative_available.
     """
-    p_tokens, c_tokens = _tokens(part), _tokens(car)
+    position = (position or "").upper() or infer_position(part)
+    pos_words = {_norm(n) for names in _POSITION_WORDS.values() for n in names}
+    p_tokens = [w for w in _tokens(part) if w not in pos_words] or _tokens(part)
+    c_tokens = _tokens(car)
     if not c_tokens:
         # Never guess the car: a price for the wrong car is worse than a question.
         return {"results": [], "count": 0,
@@ -124,7 +144,7 @@ def search_parts(part: str, car: str = "", position: str = "") -> dict:
     scored.sort(key=lambda x: -x[0])
     results = [_row_out(r, db) for _, r in scored[:5]]
     db.close()
-    out = {"results": results, "count": len(results)}
+    out = {"results": results, "count": len(results), "position_used": position}
     if not results and c_tokens:
         # Often the car name was misheard: give the model the list to pick the closest.
         out["note"] = "No match for this car. The shop only has parts for these models:"
